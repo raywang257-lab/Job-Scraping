@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     feishu_folder_token: str | None = None
     feishu_base_app_token: str | None = None
     feishu_jobs_table_id: str | None = None
+    # Deprecated v1 multi-table values remain accepted so old deployments can upgrade in place.
     feishu_companies_table_id: str | None = None
     feishu_sources_table_id: str | None = None
     feishu_runs_table_id: str | None = None

@@ -51,7 +51,7 @@ def bridge_wechat(batch_size: int = typer.Option(100, min=1, max=500)) -> None:
 
 @app.command("setup-feishu")
 def setup_feishu() -> None:
-    """Create the Base and four linked tables; prints env values without editing local secrets."""
+    """Create the Base and its single recruitment table; print the env values."""
     typer.echo(json.dumps(setup_feishu_base(), ensure_ascii=False, indent=2))
 
 

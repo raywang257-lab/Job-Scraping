@@ -5,7 +5,13 @@ from typing import Any
 
 from sqlalchemy import select
 
-from job_scraping.feishu import FeishuSyncService, RemoteRecord, job_fields, serialize_fields
+from job_scraping.feishu import (
+    FeishuSyncService,
+    RemoteRecord,
+    job_fields,
+    job_table_fields,
+    serialize_fields,
+)
 from job_scraping.lifecycle import LifecycleService, ensure_source
 from job_scraping.models import Company, Job
 from job_scraping.schemas import FetchResult, RawJobFacts
@@ -70,51 +76,29 @@ def seed_job(session, settings) -> Job:  # type: ignore[no-untyped-def]
     return job
 
 
-def test_sync_pulls_manual_reviews_before_upsert(session, settings) -> None:  # type: ignore[no-untyped-def]
+def test_single_table_sync_has_nine_business_fields(session, settings) -> None:  # type: ignore[no-untyped-def]
     job = seed_job(session, settings)
     company = session.scalar(select(Company))
     assert company is not None
     gateway = FakeGateway()
-    gateway.tables["companies"] = [
-        RemoteRecord(
-            "company-manual",
-            {
-                "企业外部键": company.external_key,
-                "企业性质": "国有",
-                "性质子类": "地方国企",
-                "审核状态": "已确认",
-                "证据链接": {
-                    "link": "https://example.com/manual-evidence",
-                    "text": "人工证据",
-                },
-                "证据说明": "人工核验",
-            },
-        )
-    ]
-    gateway.tables["jobs"] = [
-        RemoteRecord(
-            "job-manual",
-            {
-                "岗位外部键": job.external_key,
-                "人工岗位名": "后台研发工程师",
-                "人工专业": ["软件工程"],
-                "人工届别": ["2026届"],
-                "人工经验": "应届",
-                "审核状态": "已确认",
-            },
-        )
-    ]
     result = FeishuSyncService(gateway, settings).sync_all(session)
-    session.refresh(company)
-    session.refresh(job)
-    assert company.ownership_group == "国有"
-    assert company.ownership_subtype == "地方国企"
-    assert company.review_status == "已确认"
-    assert company.evidence_url == "https://example.com/manual-evidence"
-    assert job.manual_overrides["canonical_title"] == "后台研发工程师"
-    assert job_fields(job)["岗位名称"] == "后台研发工程师"
-    assert result["companies"] == {"created": 0, "updated": 1}
-    assert job.feishu_record_id == "job-manual"
+    expected = [
+        "企业性质",
+        "行业大类",
+        "批次",
+        "招聘对象",
+        "工作地点",
+        "招聘岗位",
+        "更新时间",
+        "截止时间",
+        "投递方式",
+    ]
+    assert [field.field_name for field in job_table_fields()] == expected
+    assert list(job_fields(job)) == expected
+    assert result == {"jobs": {"created": 1, "updated": 0}}
+    assert company.industry_major == "互联网与信息技术"
+    assert job_fields(job)["招聘对象"] == ["2026届"]
+    assert job.feishu_record_id
 
 
 def test_second_sync_updates_instead_of_creating_duplicates(session, settings) -> None:  # type: ignore[no-untyped-def]

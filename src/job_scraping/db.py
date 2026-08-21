@@ -4,7 +4,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -31,7 +31,35 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, class_=Session)
 
 
 def init_db(active_engine: Engine | None = None) -> None:
-    Base.metadata.create_all(active_engine or engine)
+    target = active_engine or engine
+    Base.metadata.create_all(target)
+    _add_classification_columns(target)
+
+
+def _add_classification_columns(target: Engine) -> None:
+    """Add the v2 classification columns for existing installations without destructive migration."""
+
+    existing = inspect(target)
+    additions = {
+        "companies": {
+            "industry_major": "VARCHAR(128) NOT NULL DEFAULT '未确认'",
+        },
+        "jobs": {
+            "batch": "VARCHAR(64) NOT NULL DEFAULT '未确认'",
+            "recruitment_targets": "JSON NOT NULL DEFAULT '[]'",
+            "deadline_at": "TIMESTAMP NULL",
+            "delivery_method": "TEXT NOT NULL DEFAULT ''",
+        },
+    }
+    with target.begin() as connection:
+        for table_name, columns in additions.items():
+            if not existing.has_table(table_name):
+                continue
+            present = {column["name"] for column in existing.get_columns(table_name)}
+            for column_name, definition in columns.items():
+                if column_name not in present:
+                    statement = f'ALTER TABLE "{table_name}" ADD COLUMN "{column_name}" {definition}'
+                    connection.execute(text(statement))
 
 
 def is_ready(active_engine: Engine | None = None) -> bool:

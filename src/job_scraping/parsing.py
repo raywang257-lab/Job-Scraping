@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from openai import OpenAI
@@ -38,6 +39,11 @@ GRADUATION_CONTEXT = re.compile(
 )
 FOUR_DIGIT_YEAR = re.compile(r"20[0-9]{2}")
 EDUCATION_TERMS = ("博士", "硕士", "研究生", "本科", "大专", "专科", "学历不限")
+DEADLINE_PATTERNS = (
+    re.compile(r"(?:截止(?:时间|日期)?|网申截止|投递截止)[：:\s]*(?P<year>20\d{2})[年./-](?P<month>\d{1,2})[月./-](?P<day>\d{1,2})日?"),
+    re.compile(r"(?:截止(?:时间|日期)?|网申截止|投递截止)[：:\s]*(?P<month>\d{1,2})月(?P<day>\d{1,2})日"),
+)
+EMAIL_PATTERN = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
 
 
 def _excerpt(text: str, match: re.Match[str], radius: int = 28) -> str:
@@ -217,6 +223,98 @@ def extract_recruitment_type(text: str) -> tuple[RecruitmentType, list[Evidence]
     return RecruitmentType.UNKNOWN, []
 
 
+def extract_batch(text: str) -> tuple[str, list[Evidence]]:
+    mapping = (
+        ("提前批", ("提前批",)),
+        ("秋招", ("秋招", "秋季校园招聘")),
+        ("春招", ("春招", "春季校园招聘")),
+        ("补录", ("补录", "补招")),
+        ("暑期实习", ("暑期实习",)),
+        ("日常实习", ("日常实习",)),
+        ("实习", ("实习招聘", "实习生")),
+        ("校招", ("校园招聘", "校招")),
+        ("社招", ("社会招聘", "社招")),
+    )
+    for value, tokens in mapping:
+        for token in tokens:
+            index = text.find(token)
+            if index >= 0:
+                return value, [
+                    Evidence(
+                        field="batch",
+                        value=value,
+                        source_excerpt=text[max(0, index - 20) : index + len(token) + 20].strip(),
+                        method="rule",
+                        confidence=0.96,
+                    )
+                ]
+    return "未确认", []
+
+
+def recruitment_targets(
+    cohort_years: list[int], recruitment_type: RecruitmentType, text: str
+) -> list[str]:
+    if cohort_years:
+        return [f"{year}届" for year in cohort_years]
+    if recruitment_type == RecruitmentType.INTERNSHIP:
+        return ["在校生/实习生"]
+    if recruitment_type == RecruitmentType.SOCIAL:
+        return ["社会人才"]
+    if recruitment_type == RecruitmentType.MANAGEMENT_TRAINEE:
+        return ["管培生"]
+    if recruitment_type == RecruitmentType.CAMPUS or "应届" in text:
+        return ["应届生（届别未明确）"]
+    return ["未确认"]
+
+
+def extract_deadline(text: str, reference: datetime) -> tuple[datetime | None, list[Evidence]]:
+    for pattern in DEADLINE_PATTERNS:
+        match = pattern.search(text)
+        if not match:
+            continue
+        year = int(match.groupdict().get("year") or reference.year)
+        try:
+            value = datetime(year, int(match.group("month")), int(match.group("day")), 23, 59, 59)
+        except ValueError:
+            continue
+        return value, [
+            Evidence(
+                field="deadline_at",
+                value=value.date().isoformat(),
+                source_excerpt=_excerpt(text, match),
+                method="rule",
+                confidence=0.96 if match.groupdict().get("year") else 0.82,
+            )
+        ]
+    return None, []
+
+
+def extract_delivery_method(facts: RawJobFacts) -> tuple[str, list[Evidence]]:
+    text = facts.full_text
+    emails = list(dict.fromkeys(EMAIL_PATTERN.findall(text)))
+    if emails:
+        value = "邮箱投递：" + "、".join(emails)
+        return value, [
+            Evidence(
+                field="delivery_method",
+                value=value,
+                source_excerpt="、".join(emails),
+                method="rule",
+                confidence=0.99,
+            )
+        ]
+    channel = "公众号投递" if facts.source_key.startswith("wechat-") else "官网投递"
+    return f"{channel}：{facts.source_url}", [
+        Evidence(
+            field="delivery_method",
+            value=channel,
+            source_excerpt=facts.source_url,
+            method="source",
+            confidence=0.95,
+        )
+    ]
+
+
 @dataclass
 class LLMExtractor:
     settings: Settings
@@ -310,8 +408,19 @@ class JobParser:
             and ("campus" in facts.source_url or "校园" in facts.recruitment_type_raw)
         ):
             recruitment_type = RecruitmentType.CAMPUS
+        batch, batch_evidence = extract_batch(text)
+        targets = recruitment_targets(cohort_years, recruitment_type, text)
+        deadline_at, deadline_evidence = extract_deadline(text, facts.captured_at)
+        delivery_method, delivery_evidence = extract_delivery_method(facts)
         evidence = (
-            experience_evidence + cohort_evidence + major_evidence + education_evidence + recruitment_evidence
+            experience_evidence
+            + cohort_evidence
+            + major_evidence
+            + education_evidence
+            + recruitment_evidence
+            + batch_evidence
+            + deadline_evidence
+            + delivery_evidence
         )
         review_reasons: list[str] = []
         if recruitment_type == RecruitmentType.CAMPUS and not cohort_years:
@@ -329,6 +438,10 @@ class JobParser:
             cohort_years=cohort_years,
             cohort_raw=cohort_raw,
             education=education,
+            batch=batch,
+            recruitment_targets=targets,
+            deadline_at=deadline_at,
+            delivery_method=delivery_method,
             confidence=round(confidence, 3),
             review_reasons=review_reasons,
             evidence=evidence,

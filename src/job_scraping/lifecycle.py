@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session
 
 from .config import Settings, get_settings
 from .models import Company, Job, JobVersion, RawSnapshot, Run, Source
-from .ownership import company_external_key, load_company_overrides, resolve_ownership, validate_subtype
+from .ownership import (
+    company_external_key,
+    load_company_overrides,
+    resolve_industry_major,
+    resolve_ownership,
+    validate_subtype,
+)
 from .parsing import JobParser
 from .schemas import (
     FetchResult,
@@ -79,6 +85,8 @@ def ensure_company(session: Session, facts: RawJobFacts, settings: Settings) -> 
     key = company_external_key(facts.company_name, facts.employer_entity_name)
     company = session.scalar(select(Company).where(Company.external_key == key))
     if company:
+        if company.industry_major == "未确认":
+            company.industry_major = resolve_industry_major(facts.company_name)
         return company
     overrides = load_company_overrides(settings.company_overrides_path)
     suggestion = resolve_ownership(facts.company_name, overrides=overrides)
@@ -88,6 +96,7 @@ def ensure_company(session: Session, facts: RawJobFacts, settings: Settings) -> 
         legal_entity_name=facts.employer_entity_name,
         ownership_group=suggestion.ownership_group.value,
         ownership_subtype=suggestion.ownership_subtype,
+        industry_major=resolve_industry_major(facts.company_name),
         ownership_confidence=suggestion.confidence,
         evidence_url=suggestion.evidence_url,
         evidence_summary=suggestion.evidence_summary,
@@ -219,6 +228,10 @@ class LifecycleService:
         job.recruitment_type = parsed["recruitment_type"]
         job.cohort_raw = parsed["cohort_raw"]
         job.cohort_years = parsed["cohort_years"]
+        job.batch = parsed["batch"]
+        job.recruitment_targets = parsed["recruitment_targets"]
+        job.deadline_at = parsed["deadline_at"]
+        job.delivery_method = parsed["delivery_method"]
         job.description = facts.description
         job.responsibilities = facts.responsibilities
         job.requirements = facts.requirements

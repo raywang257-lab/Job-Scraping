@@ -228,16 +228,10 @@ def setup_feishu_base(settings: Settings | None = None) -> dict[str, str]:
     if not create_response.success():
         raise FeishuError(f"create base failed code={create_response.code} msg={create_response.msg}")
     app_token = create_response.data.app.app_token
-    companies_id = _create_table(client, app_token, "企业", company_table_fields())
-    sources_id = _create_table(client, app_token, "来源", source_table_fields())
-    jobs_id = _create_table(client, app_token, "岗位", job_table_fields(companies_id, sources_id))
-    runs_id = _create_table(client, app_token, "运行记录", run_table_fields(sources_id))
+    jobs_id = _create_table(client, app_token, "招聘信息", job_table_fields())
     return {
         "FEISHU_BASE_APP_TOKEN": app_token,
         "FEISHU_JOBS_TABLE_ID": jobs_id,
-        "FEISHU_COMPANIES_TABLE_ID": companies_id,
-        "FEISHU_SOURCES_TABLE_ID": sources_id,
-        "FEISHU_RUNS_TABLE_ID": runs_id,
     }
 
 
@@ -286,39 +280,33 @@ def source_table_fields() -> list[AppTableCreateHeader]:
     ]
 
 
-def job_table_fields(company_table_id: str, source_table_id: str) -> list[AppTableCreateHeader]:
+def job_table_fields() -> list[AppTableCreateHeader]:
     return [
-        _field("岗位名称", TEXT),
-        _field("岗位外部键", TEXT),
-        _field("来源岗位ID", TEXT),
-        _field("原始岗位名", TEXT),
-        _field("企业", RELATION, table_id=company_table_id),
-        _field("来源", RELATION, table_id=source_table_id),
-        _field("企业性质", SINGLE_SELECT, options=[item.value for item in OwnershipGroup]),
-        _field("岗位类别", TEXT),
-        _field("专业要求", MULTI_SELECT),
-        _field("工作地点", MULTI_SELECT),
-        _field("学历", TEXT),
-        _field("经验原文", TEXT),
-        _field("最低年限", NUMBER),
-        _field("最高年限", NUMBER),
-        _field("招聘类型", SINGLE_SELECT, options=["校招", "社招", "实习", "管培", "其他", "未确认"]),
-        _field("届别", MULTI_SELECT),
-        _field("任职要求", TEXT),
-        _field("岗位职责", TEXT),
-        _field("原文链接", URL),
-        _field("发布时间", DATE),
-        _field("首次发现", DATE),
-        _field("最后发现", DATE),
-        _field("岗位状态", SINGLE_SELECT, options=["招聘中", "已下架"]),
-        _field("解析置信度", NUMBER),
-        _field("待审核原因", TEXT),
-        _field("人工岗位名", TEXT),
-        _field("人工专业", MULTI_SELECT),
-        _field("人工届别", MULTI_SELECT),
-        _field("人工经验", TEXT),
-        _field("审核状态", SINGLE_SELECT, options=["待审核", "已确认", "已驳回"]),
-        _field("人工备注", TEXT),
+        # 飞书主字段必须是文本，因此“企业性质”保留为文本，值仍来自受控枚举。
+        _field("企业性质", TEXT),
+        _field("行业大类", TEXT),
+        _field(
+            "批次",
+            SINGLE_SELECT,
+            options=[
+                "提前批",
+                "秋招",
+                "春招",
+                "补录",
+                "暑期实习",
+                "日常实习",
+                "实习",
+                "校招",
+                "社招",
+                "未确认",
+            ],
+        ),
+        _field("招聘对象", MULTI_SELECT),
+        _field("工作地点", TEXT),
+        _field("招聘岗位", SINGLE_SELECT),
+        _field("更新时间", TEXT),
+        _field("截止时间", TEXT),
+        _field("投递方式", MULTI_SELECT),
     ]
 
 
@@ -390,30 +378,34 @@ class FeishuSyncService:
         self.settings = settings or get_settings()
 
     def sync_all(self, session: Session) -> dict[str, dict[str, int]]:
-        table_ids = self._table_ids()
-        self.pull_manual_reviews(session, table_ids["companies"], table_ids["jobs"])
-        companies = list(session.scalars(select(Company).order_by(Company.created_at)))
-        sources = list(session.scalars(select(Source).order_by(Source.created_at)))
-        company_result = self._upsert(
-            table_ids["companies"], companies, "企业外部键", company_fields, "feishu_record_id"
-        )
-        source_result = self._upsert(
-            table_ids["sources"], sources, "来源键", source_fields, "feishu_record_id"
-        )
-        session.flush()
+        table_id = self._table_id()
         jobs = list(session.scalars(select(Job).order_by(Job.created_at)))
-        runs = list(session.scalars(select(Run).order_by(Run.started_at)))
-        job_result = self._upsert(table_ids["jobs"], jobs, "岗位外部键", job_fields, "feishu_record_id")
-        source_record_ids = {source.key: source.feishu_record_id for source in sources}
-        run_result = self._upsert(
-            table_ids["runs"],
-            runs,
-            "运行ID",
-            lambda run: run_fields(run, source_record_ids.get(run.source_key, "")),
-            "feishu_record_id",
-        )
+        job_result = self._upsert_jobs(table_id, jobs)
         session.commit()
-        return {"companies": company_result, "sources": source_result, "jobs": job_result, "runs": run_result}
+        return {"jobs": job_result}
+
+    def _upsert_jobs(self, table_id: str, jobs: list[Job]) -> dict[str, int]:
+        remote_records = self.gateway.list_records(table_id)
+        remote_by_id = {record.record_id: record for record in remote_records}
+        remote_by_key = {_job_match_key(record.fields): record for record in remote_records}
+        creates: list[tuple[Job, dict[str, Any]]] = []
+        updates: list[tuple[Job, RemoteRecord]] = []
+        for job in jobs:
+            fields = job_fields(job)
+            remote = remote_by_id.get(job.feishu_record_id) or remote_by_key.get(_job_match_key(fields))
+            if remote:
+                job.feishu_record_id = remote.record_id
+                updates.append((job, RemoteRecord(remote.record_id, fields)))
+            else:
+                creates.append((job, fields))
+        created_remote = (
+            self.gateway.batch_create(table_id, [fields for _, fields in creates]) if creates else []
+        )
+        for (job, _), remote in zip(creates, created_remote, strict=False):
+            job.feishu_record_id = remote.record_id
+        if updates:
+            self.gateway.batch_update(table_id, [remote for _, remote in updates])
+        return {"created": len(created_remote), "updated": len(updates)}
 
     def pull_manual_reviews(self, session: Session, companies_table_id: str, jobs_table_id: str) -> None:
         companies = {item.external_key: item for item in session.scalars(select(Company))}
@@ -497,17 +489,10 @@ class FeishuSyncService:
             self.gateway.batch_update(table_id, [remote for _, remote in updates])
         return {"created": len(created_remote), "updated": len(updates)}
 
-    def _table_ids(self) -> dict[str, str]:
-        values = {
-            "jobs": self.settings.feishu_jobs_table_id,
-            "companies": self.settings.feishu_companies_table_id,
-            "sources": self.settings.feishu_sources_table_id,
-            "runs": self.settings.feishu_runs_table_id,
-        }
-        missing = [key for key, value in values.items() if not value]
-        if missing:
-            raise ValueError(f"飞书表 ID 未配置: {', '.join(missing)}")
-        return {key: str(value) for key, value in values.items()}
+    def _table_id(self) -> str:
+        if not self.settings.feishu_jobs_table_id:
+            raise ValueError("飞书表 ID 未配置: jobs")
+        return str(self.settings.feishu_jobs_table_id)
 
 
 def company_fields(company: Company) -> dict[str, Any]:
@@ -543,32 +528,27 @@ def source_fields(source: Source) -> dict[str, Any]:
 def job_fields(job: Job) -> dict[str, Any]:
     overrides = job.manual_overrides or {}
     return {
-        "岗位名称": overrides.get("canonical_title") or job.canonical_title or job.title_raw,
-        "岗位外部键": job.external_key,
-        "来源岗位ID": job.source_job_id,
-        "原始岗位名": job.title_raw,
-        "企业": [job.company.feishu_record_id] if job.company.feishu_record_id else [],
-        "来源": [job.source.feishu_record_id] if job.source.feishu_record_id else [],
         "企业性质": job.company.ownership_group,
-        "岗位类别": job.category,
-        "专业要求": overrides.get("majors") or job.majors,
-        "工作地点": job.locations,
-        "学历": job.education,
-        "经验原文": job.experience_raw,
-        "最低年限": job.experience_min,
-        "最高年限": job.experience_max,
-        "招聘类型": job.recruitment_type,
-        "届别": overrides.get("cohort_years") or [f"{year}届" for year in job.cohort_years],
-        "任职要求": job.requirements[:100000],
-        "岗位职责": job.responsibilities[:100000],
-        "原文链接": {"link": job.source_url, "text": "查看原文"},
-        "发布时间": job.published_at,
-        "首次发现": job.first_seen_at,
-        "最后发现": job.last_seen_at,
-        "岗位状态": job.status,
-        "解析置信度": job.extraction_confidence,
-        "待审核原因": "\n".join(job.review_reasons),
+        "行业大类": job.company.industry_major,
+        "批次": job.batch,
+        "招聘对象": job.recruitment_targets,
+        "工作地点": "、".join(job.locations),
+        "招聘岗位": overrides.get("canonical_title") or job.canonical_title or job.title_raw,
+        "更新时间": job.last_seen_at.strftime("%Y-%m-%d %H:%M:%S"),
+        "截止时间": job.deadline_at.strftime("%Y-%m-%d %H:%M:%S") if job.deadline_at else "",
+        "投递方式": [job.delivery_method or f"官网投递：{job.source_url}"],
     }
+
+
+def _job_match_key(fields: dict[str, Any]) -> str:
+    """Fallback key for Base rows when the local record id is not available."""
+
+    return "|".join(
+        (
+            _string_value(fields.get("招聘岗位")).strip().lower(),
+            _string_value(fields.get("投递方式")).strip().lower(),
+        )
+    )
 
 
 def run_fields(run: Run, source_record_id: str = "") -> dict[str, Any]:

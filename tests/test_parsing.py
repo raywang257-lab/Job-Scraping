@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from job_scraping.parsing import (
     JobParser,
     _merge_validated_llm_output,
     canonicalise_title,
+    extract_batch,
     extract_cohorts,
+    extract_deadline,
     extract_experience,
 )
 from job_scraping.schemas import ParsedJobFields, RawJobFacts, RecruitmentType
@@ -78,3 +82,16 @@ def test_llm_output_requires_literal_evidence() -> None:
 
 def test_title_normalisation() -> None:
     assert canonicalise_title("急招-软件工程师") == "软件工程师"
+
+
+def test_batch_deadline_target_and_delivery(settings) -> None:  # type: ignore[no-untyped-def]
+    original = facts("2027届秋招提前批，投递截止：2026年9月15日", title="AI工程师")
+    parsed = JobParser(settings).parse(original)
+    assert parsed.batch == "提前批"
+    assert parsed.recruitment_targets == ["2027届"]
+    assert parsed.deadline_at == datetime(2026, 9, 15, 23, 59, 59)
+    assert parsed.delivery_method == "官网投递：https://join.qq.com/campus/1"
+    assert extract_batch("春招补录")[:1] == ("春招",)
+    assert extract_deadline("截止时间：9月30日", datetime(2026, 8, 21))[0] == datetime(
+        2026, 9, 30, 23, 59, 59
+    )

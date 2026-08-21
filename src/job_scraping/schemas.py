@@ -122,6 +122,10 @@ class ParsedJobFields(BaseModel):
     cohort_years: list[int] = Field(default_factory=list)
     cohort_raw: str = ""
     education: str = ""
+    batch: str = "未确认"
+    recruitment_targets: list[str] = Field(default_factory=list)
+    deadline_at: datetime | None = None
+    delivery_method: str = ""
     confidence: float = Field(default=0, ge=0, le=1)
     review_reasons: list[str] = Field(default_factory=list)
     evidence: list[Evidence] = Field(default_factory=list)

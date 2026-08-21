@@ -8,6 +8,19 @@ import yaml
 
 from .schemas import OwnershipGroup, OwnershipReviewStatus, OwnershipSuggestion
 
+INDUSTRY_MAJOR_OVERRIDES = {
+    "腾讯": "互联网与信息技术",
+    "美团": "互联网与生活服务",
+    "字节跳动": "互联网与信息技术",
+    "米哈游": "游戏与数字文娱",
+}
+
+
+def resolve_industry_major(company_name: str) -> str:
+    """Return only curated industry classifications; never infer from a company name."""
+
+    return INDUSTRY_MAJOR_OVERRIDES.get(company_name.strip(), "未确认")
+
 OWNERSHIP_SUBTYPES: dict[OwnershipGroup, set[str]] = {
     OwnershipGroup.PRIVATE: {"民营控股", "民营非上市", "民营上市"},
     OwnershipGroup.STATE_OWNED: {"央企", "地方国企", "国有控股"},

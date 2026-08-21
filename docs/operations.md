@@ -37,13 +37,10 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" \
 
 1. 创建飞书自建应用，为应用开通多维表格应用的创建、读取和写入权限，并让应用可访问目标飞书文件夹。
 2. 在 `.env` 填写 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 和 `FEISHU_FOLDER_TOKEN`。
-3. 运行 `job-scraping setup-feishu`。命令会创建一个 Base 和“企业、来源、岗位、运行记录”四张关联表，并输出需回填的 Base/table ID。
+3. 运行 `job-scraping setup-feishu`。命令会创建一个 Base 和一张“招聘信息”表，并输出需回填的 Base/table ID。
 4. 将输出值写入 `.env`，重启 `api` 和 `worker`，执行一次 `job-scraping sync-feishu`。
 
-飞书人工字段是权威审核层：
-
-- 企业表的“企业性质、性质子类、审核状态”设为“已确认”后，后续同步会先拉取并锁定该结论。
-- 岗位表的“人工岗位名、人工专业、人工届别、人工经验、人工备注”与机器字段分开保存，重新抓取不会覆盖。
+“招聘信息”表固定为 9 列：企业性质、行业大类、批次、招聘对象、工作地点、招聘岗位、更新时间、截止时间、投递方式。自动同步只更新这些机器字段；原始招聘事实、快照和证据留在 PostgreSQL。
 
 ## 4. Windows 公众号桥接
 
