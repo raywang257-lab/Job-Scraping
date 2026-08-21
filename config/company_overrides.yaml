@@ -1,0 +1,29 @@
+companies:
+  - company_name: 腾讯
+    ownership_group: 民营
+    ownership_subtype: 民营上市
+    evidence_url: https://www.tencent.com/zh-cn/investors.html
+    evidence_summary: 集团投资者关系页面；作为自动建议证据，需在飞书中人工确认。
+    confidence: 0.85
+    review_status: 待审核
+  - company_name: 美团
+    ownership_group: 民营
+    ownership_subtype: 民营上市
+    evidence_url: https://about.meituan.com/investor.html
+    evidence_summary: 集团投资者关系页面；作为自动建议证据，需在飞书中人工确认。
+    confidence: 0.85
+    review_status: 待审核
+  - company_name: 字节跳动
+    ownership_group: 民营
+    ownership_subtype: 民营非上市
+    evidence_url: https://www.bytedance.com/zh/
+    evidence_summary: 集团官网作为主体识别证据；性质仍需在飞书中人工确认。
+    confidence: 0.75
+    review_status: 待审核
+  - company_name: 米哈游
+    ownership_group: 民营
+    ownership_subtype: 民营非上市
+    evidence_url: https://www.mihoyo.com/
+    evidence_summary: 集团官网作为主体识别证据；性质仍需在飞书中人工确认。
+    confidence: 0.75
+    review_status: 待审核
